@@ -1,0 +1,420 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <dirent.h>
+#include <vector>
+#include <iostream>
+#include <algorithm>
+#include <map>
+#include <cmath>
+#include <sys/time.h>
+
+// 获取当前时间（毫秒）
+static double get_current_time() {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return tv.tv_sec * 1000.0 + tv.tv_usec / 1000.0;
+}
+
+#include "rknn_api.h"
+
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
+#define STB_IMAGE_RESIZE_IMPLEMENTATION
+#include "stb_image_resize.h"
+
+#define PORT 8888
+#define FACE_DB_DIR "/data/rknn_env/faces/"
+#define DETECT_MODEL_PATH "retinaface_320.rknn"
+#define RECOG_MODEL_PATH "mobilefacenet.rknn"
+
+#define OBJ_THRESH 0.7f     
+#define NMS_THRESH 0.4f     
+#define RECOG_THRESHOLD 0.55f 
+#define DETECT_INPUT_SIZE 320
+#define FEATURE_DIM 512
+
+typedef struct { float x, y, w, h; } box;
+typedef struct { box bbox; float score; float landmarks[10]; } face_box;
+
+rknn_context ctx_detect = 0, ctx_recog = 0;
+std::map<std::string, std::vector<float>> face_database;
+
+// ================= 基础函数 =================
+
+static inline float sigmoid(float x) { return 1.0f / (1.0f + expf(-x)); }
+
+float iou(box a, box b) {
+    float area_a = a.w * a.h;
+    float area_b = b.w * b.h;
+    float inter_x1 = std::max(a.x, b.x);
+    float inter_y1 = std::max(a.y, b.y);
+    float inter_x2 = std::min(a.x + a.w, b.x + b.w);
+    float inter_y2 = std::min(a.y + a.h, b.y + b.h);
+    float inter_w = std::max(0.0f, inter_x2 - inter_x1);
+    float inter_h = std::max(0.0f, inter_y2 - inter_y1);
+    float inter_area = inter_w * inter_h;
+    if (area_a + area_b - inter_area <= 0) return 0;
+    return inter_area / (area_a + area_b - inter_area);
+}
+
+void l2_normalize(float* v, int len) {
+    float norm = 0.0f;
+    for (int i = 0; i < len; ++i) norm += v[i] * v[i];
+    norm = sqrtf(norm) + 1e-10f;
+    for (int i = 0; i < len; ++i) v[i] /= norm;
+}
+
+float calculate_similarity(float* v1, float* v2) {
+    float dot = 0.0f;
+    for (int i = 0; i < FEATURE_DIM; ++i) dot += v1[i] * v2[i];
+    return dot;
+}
+
+// ================= 检测逻辑 =================
+
+face_box detect_largest_face(unsigned char* img_data, int width, int height) {
+    face_box largest_box = {{0,0,0,0}, 0.0f};
+    
+    // 1. Letterbox 逻辑
+    float scale = std::min(320.0f / width, 320.0f / height);
+    int nw = (int)(width * scale), nh = (int)(height * scale);
+    int dx = (320 - nw) / 2, dy = (320 - nh) / 2;
+
+    unsigned char* input_buf = (unsigned char*)calloc(320 * 320 * 3, 1);
+    unsigned char* resized_img = (unsigned char*)malloc(nw * nh * 3);
+    stbir_resize_uint8(img_data, width, height, 0, resized_img, nw, nh, 0, 3);
+    for(int i = 0; i < nh; i++) memcpy(input_buf + ((i + dy) * 320 + dx) * 3, resized_img + i * nw * 3, nw * 3);
+    free(resized_img);
+
+    rknn_input inputs[1];
+    memset(inputs, 0, sizeof(inputs));
+    inputs[0].index = 0; inputs[0].type = RKNN_TENSOR_UINT8; inputs[0].size = 320*320*3;
+    inputs[0].fmt = RKNN_TENSOR_NHWC; inputs[0].buf = input_buf;
+    
+    // 在给检测模型输入前，将 RGB 翻转为 BGR
+    for (int i = 0; i < 320 * 320; i++) {
+        unsigned char r = input_buf[i * 3 + 0];
+        unsigned char g = input_buf[i * 3 + 1];
+        unsigned char b = input_buf[i * 3 + 2];
+        input_buf[i * 3 + 0] = b; // R 和 B 交换
+        input_buf[i * 3 + 1] = g;
+        input_buf[i * 3 + 2] = r;
+    }
+
+    rknn_inputs_set(ctx_detect, 1, inputs);
+    rknn_run(ctx_detect, NULL);
+
+    rknn_output outputs[3];
+    memset(outputs, 0, sizeof(outputs));
+    for (int i = 0; i < 3; i++) outputs[i].want_float = 1;
+    rknn_outputs_get(ctx_detect, 3, outputs, NULL);
+
+    float *p_loc = NULL, *p_conf = NULL;
+    for (int i = 0; i < 3; i++) {
+        if (outputs[i].size / 4 == 4200 * 4) p_loc = (float*)outputs[i].buf;
+        else if (outputs[i].size / 4 == 4200 * 2) p_conf = (float*)outputs[i].buf;
+    }
+
+    if (p_loc && p_conf) {
+        std::vector<face_box> boxes;
+        int strides[] = {8, 16, 32};
+        float anchor_min_sizes[][2] = {{16, 32}, {64, 128}, {256, 512}};
+        float variance[] = {0.1f, 0.2f};
+        int anchor_idx = 0;
+
+        for (int i = 0; i < 3; ++i) {
+            int grid_w = 320 / strides[i], grid_h = 320 / strides[i];
+            for (int y = 0; y < grid_h; ++y) {
+                for (int x = 0; x < grid_w; ++x) {
+                    for (int a = 0; a < 2; ++a) {
+                        float score = p_conf[anchor_idx * 2 + 1];
+                        if (score > OBJ_THRESH) {
+                            float cx = (x + 0.5f) * strides[i] / 320.0f;
+                            float cy = (y + 0.5f) * strides[i] / 320.0f;
+                            float s_kx = anchor_min_sizes[i][a] / 320.0f;
+                            float s_ky = anchor_min_sizes[i][a] / 320.0f;
+
+                            float pred_cx = cx + p_loc[anchor_idx * 4 + 0] * variance[0] * s_kx;
+                            float pred_cy = cy + p_loc[anchor_idx * 4 + 1] * variance[0] * s_ky;
+                            float pred_w  = s_kx * expf(p_loc[anchor_idx * 4 + 2] * variance[1]);
+                            float pred_h  = s_ky * expf(p_loc[anchor_idx * 4 + 3] * variance[1]);
+
+                            face_box b;
+                            b.score = score;
+                            b.bbox.x = pred_cx - pred_w / 2.0f;
+                            b.bbox.y = pred_cy - pred_h / 2.0f;
+                            b.bbox.w = pred_w; b.bbox.h = pred_h;
+                            boxes.push_back(b);
+                        }
+                        anchor_idx++;
+                    }
+                }
+            }
+        }
+
+        // NMS 和最大脸筛选
+        std::sort(boxes.begin(), boxes.end(), [](face_box a, face_box b) { return a.score > b.score; });
+        for (size_t i = 0; i < boxes.size(); i++) {
+            if (boxes[i].score < 0.001f) continue;
+            for (size_t j = i + 1; j < boxes.size(); j++) {
+                if (boxes[j].score > 0.001f && iou(boxes[i].bbox, boxes[j].bbox) > NMS_THRESH) boxes[j].score = 0;
+            }
+        }
+
+        float max_area = 0;
+        for (size_t i = 0; i < boxes.size(); i++) {
+            if (boxes[i].score < OBJ_THRESH) continue;
+            // 关键映射：从 320x320 还原到原图
+            float rx = (boxes[i].bbox.x * 320.0f - dx) / scale;
+            float ry = (boxes[i].bbox.y * 320.0f - dy) / scale;
+            float rw = (boxes[i].bbox.w * 320.0f) / scale;
+            float rh = (boxes[i].bbox.h * 320.0f) / scale;
+            
+            if (rw * rh > max_area) {
+                max_area = rw * rh;
+		largest_box.bbox.x = rx;
+		largest_box.bbox.y = ry;
+		largest_box.bbox.w = rw;
+		largest_box.bbox.h = rh;
+                largest_box.score = boxes[i].score;
+            }
+        }
+    }
+    rknn_outputs_release(ctx_detect, 3, outputs);
+    free(input_buf);
+    return largest_box;
+}
+
+// ================= 特征提取(RGB+Padding) =================
+
+int extract_feature(unsigned char* img_data, int img_w, int img_h, face_box box, float* out_feat) {
+    //1.计算人脸中心 
+    float cx = box.bbox.x + box.bbox.w / 2.0f;
+    float cy = box.bbox.y + box.bbox.h / 2.0f;
+
+    //2.扩充比例为1.5
+    float scale = 1.4f;
+    float side_length = std::max(box.bbox.w, box.bbox.h) * scale;
+
+    //3.计算裁剪区域
+    int crop_w = (int)side_length;
+    int crop_h = (int)side_length;
+    int x1 = (int)(cx - side_length/2.0f);
+    int y1 = (int)(cy - side_length/2.0f);
+    
+    //4.安全裁剪与Padding
+    
+    unsigned char* crop_buf = (unsigned char*)calloc(crop_w * crop_h * 3, 1); // calloc 初始化为 0 (黑色
+    
+    //计算原图与裁剪框的交集
+    int src_x1 = std::max(0,x1);
+    int src_y1 = std::max(0,y1);
+    int src_x2 = std::min(img_w, x1 + crop_w);
+    int src_y2 = std::min(img_h, y1 + crop_h);
+
+    int copy_w = src_x2 - src_x1;
+    int copy_h = src_y2 - src_y1;
+
+    // 如果有交集，则拷贝图像
+    if (copy_w > 0 && copy_h > 0) {
+        // 计算在 crop_buf 中的偏移量
+        int dst_x = src_x1 - x1;
+        int dst_y = src_y1 - y1;
+
+        for (int i = 0; i < copy_h; i++) {
+            memcpy(
+                crop_buf + ((dst_y + i) * crop_w + dst_x) * 3, // 目标位置
+                img_data + ((src_y1 + i) * img_w + src_x1) * 3, // 源位置
+                copy_w * 3
+            );
+        }
+    }
+    
+    //Resize到112x112
+    unsigned char* resized_buf = (unsigned char*)malloc(112 * 112 * 3);
+    stbir_resize_uint8(crop_buf, crop_w, crop_h, 0, resized_buf, 112, 112, 0, 3);
+    free(crop_buf);
+
+    // 6.BGR 转换逻辑，如果模型时BGR则启用这一段
+    /*
+    for (int i = 0; i < 112 * 112; i++) {
+            unsigned char r = resized_buf[i * 3 + 0]; // 原图是 RGB
+	    unsigned char g = resized_buf[i * 3 + 1];
+    	    unsigned char b = resized_buf[i * 3 + 2];
+    		
+    	    // 变成 BGR
+    	    resized_buf[i * 3 + 0] = b; 
+    	    resized_buf[i * 3 + 1] = g; 
+    	    resized_buf[i * 3 + 2] = r; 
+    }*/
+
+    //7.RKNN推理
+    rknn_input inputs[1];
+    memset(inputs, 0, sizeof(inputs));
+    inputs[0].index = 0;
+    inputs[0].type = RKNN_TENSOR_UINT8; 
+    inputs[0].size = 112*112*3;
+    inputs[0].fmt = RKNN_TENSOR_NHWC; 
+    inputs[0].buf = resized_buf;
+
+    rknn_inputs_set(ctx_recog, 1, inputs);
+    rknn_run(ctx_recog, NULL);
+
+    rknn_output outputs[1];
+    memset(outputs, 0, sizeof(outputs));
+    outputs[0].want_float = 1;
+    rknn_outputs_get(ctx_recog, 1, outputs, NULL);
+
+    //8.拷贝特征并归一化
+    memcpy(out_feat, outputs[0].buf, FEATURE_DIM * sizeof(float));
+    l2_normalize(out_feat, FEATURE_DIM);
+
+    rknn_outputs_release(ctx_recog, 1, outputs);
+    free(resized_buf);
+    return 0;
+}
+
+// ================= 系统管理与主循环 =================
+
+int load_model(const char* path, rknn_context* ctx) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return -1;
+    fseek(fp, 0, SEEK_END);
+    int len = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    void *data = malloc(len);
+    fread(data, 1, len, fp);
+    fclose(fp);
+    int ret = rknn_init(ctx, data, len, 0, NULL);
+    free(data);
+    return ret;
+}
+
+void load_face_db() {
+    face_database.clear();
+    mkdir(FACE_DB_DIR, 0777);
+    DIR *dir = opendir(FACE_DB_DIR);
+    if (!dir) return;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (strstr(entry->d_name, ".bin")) {
+            std::string name = entry->d_name;
+            name = name.substr(0, name.find(".bin"));
+            std::vector<float> feat(FEATURE_DIM);
+            FILE *f = fopen((std::string(FACE_DB_DIR) + entry->d_name).c_str(), "rb");
+            if(f) { fread(feat.data(), sizeof(float), FEATURE_DIM, f); fclose(f);
+                face_database[name] = feat; printf("[DB] 加载: %s\n", name.c_str()); }
+        }
+    }
+    closedir(dir);
+}
+
+int main() {
+    if (load_model(DETECT_MODEL_PATH, &ctx_detect) < 0 || load_model(RECOG_MODEL_PATH, &ctx_recog) < 0) return -1;
+    load_face_db();
+
+    int server_fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in addr;
+    addr.sin_family = AF_INET; addr.sin_addr.s_addr = INADDR_ANY; addr.sin_port = htons(PORT);
+    int opt = 1; setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    bind(server_fd, (struct sockaddr *)&addr, sizeof(addr));
+    listen(server_fd, 5);
+
+    printf("\n--- 门禁人脸识别（Demo）---\n");
+
+    while(1) {
+        int client_fd = accept(server_fd, NULL, NULL);
+
+	//1.网络接受
+	double t_net_start = get_current_time();//计时
+        uint32_t net_len;
+        if (recv(client_fd, &net_len, 4, MSG_WAITALL) <= 0) { close(client_fd); continue; }
+        uint32_t img_size = ntohl(net_len);
+        std::vector<unsigned char> buf(img_size);
+        int total = 0;
+        while(total < (int)img_size) {
+            int n = recv(client_fd, buf.data()+total, img_size-total, 0);
+            if(n <= 0) break; total += n;
+        }
+	double t_net_end = get_current_time();//结束
+
+
+	//2.图片解码
+	double t_decode_start = get_current_time();//计时
+        int w, h, c;
+        unsigned char* img = stbi_load_from_memory(buf.data(), img_size, &w, &h, &c, 3);
+        double t_decode_end = get_current_time();//结束
+
+
+	if(img) {
+	    //3.人脸检测
+	    double t_detect_start = get_current_time();//计时
+            face_box fb = detect_largest_face(img, w, h);
+	    double t_detect_end = get_current_time();//结束
+
+
+            char response[256] = "{\"status\":\"no_face\"}";
+            if(fb.score > OBJ_THRESH) {
+                //4.特征提取
+		double t_recog_start = get_current_time();//计时
+		printf("[Log] 检测成功 Score: %.2f, Box: [%.1f, %.1f, %.1f, %.1f]\n", fb.score, fb.bbox.x, fb.bbox.y, fb.bbox.w, fb.bbox.h);
+                float current_feat[FEATURE_DIM];
+                extract_feature(img, w, h, fb, current_feat);
+                double t_recog_end = get_current_time();//结束
+
+		//5.数据库对比
+		double t_search_start = get_current_time();//计时
+                float max_sim = 0; std::string best_name = "Unknown";
+                for (auto const& item : face_database) {
+                    float sim = calculate_similarity(current_feat, (float*)item.second.data());
+                    if (sim > max_sim) { max_sim = sim; best_name = item.first; }
+                }
+                double t_search_end = get_current_time();//结束
+
+		// 打印性能报告
+                printf("\n======= 性能分析报告 =======");
+                printf("\n[网络传输]: %.2f ms", t_net_end - t_net_start);
+                printf("\n[图片解码]: %.2f ms", t_decode_end - t_decode_start);
+                printf("\n[人脸检测]: %.2f ms", t_detect_end - t_detect_start);
+                printf("\n[特征提取]: %.2f ms", t_recog_end - t_recog_start);
+                printf("\n[比对搜索]: %.2f ms", t_search_end - t_search_start);
+                printf("\n[端到端总计]: %.2f ms", t_search_end - t_net_start);
+                printf("\n==========================\n");
+
+                if (max_sim > RECOG_THRESHOLD) {
+                    printf("[识别] %s (Sim: %.2f)\n", best_name.c_str(), max_sim);
+                    snprintf(response, 256, "{\"status\":\"success\", \"name\":\"%s\", \"sim\":%.2f}", best_name.c_str(), max_sim);
+                } else {
+		    //产生一个新的ID，保存下来
+		    static int user_count = face_database.size();
+		    char new_name[64];
+		    snprintf(new_name, sizeof(new_name), "User_%d", ++user_count);
+
+
+                    printf("[录入] 相似度 %.2f 较低，注册为 %s\n", max_sim, new_name);
+
+                    char path[256]; 
+		    snprintf(path, sizeof(path), "%s%s.bin", FACE_DB_DIR, new_name);
+                    FILE *f = fopen(path, "wb");
+                    if(f) { 
+		        fwrite(current_feat, sizeof(float), FEATURE_DIM, f); 
+			fclose(f); 
+			load_face_db(); 
+		    }
+                    snprintf(response, 256, "{\"status\":\"success\", \"name\":\"%s(Reg)\", \"sim\":1.0}",new_name);
+                }
+            } else {
+                printf("[Log] 未检测到脸 (最高Score: %.2f)\n", fb.score);
+            }
+            send(client_fd, response, strlen(response), 0);
+            stbi_image_free(img);
+        }
+        close(client_fd);
+    }
+    return 0;
+}

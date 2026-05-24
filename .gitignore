@@ -1,0 +1,36 @@
+# ==========================================
+# 1. 绝对不要上传的超大二进制/工具链目录（必须过滤）
+# ==========================================
+aarch64-linux-musl-cross/
+toolchain_dir/
+glibc_libs/
+Model/
+rknn-toolkit2/
+Face_Server/
+
+# ==========================================
+# 2. 编译垃圾与系统临时文件（过滤）
+# ==========================================
+*.o
+*.ko
+*.bin
+*.rknn
+*.onnx
+face_server
+benchmark_test
+log.txt
+server_log.txt
+Thumbs.db
+.DS_Store
+
+# ==========================================
+# 3. 鸿蒙开发端生成的本地缓存与中间件
+# ==========================================
+node_modules/
+.idea/
+oh_modules/
+build/
+.hvp/
+entry/build/
+entry/.cxx/
+*:Zone.Identifier
