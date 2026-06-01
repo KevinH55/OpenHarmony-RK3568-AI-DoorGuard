@@ -8,14 +8,17 @@
 进入工作目录执行交叉编译
 ```base
 # 环境变量
-export GCC_PATH=/usr/bin/aarch64-linux-gnu-g++
-export GLIBC_PATH=/home/kevin/AI_Workspace/glibc_libs
+GCC_PATH=~/AI_Workspace/toolchain_dir/bin/aarch64-linux-gnu-g++
+GLIBC_LIBS_PATH=~/AI_Workspace/glibc_libs
 
 # 编译指令 (务必带上 -O3)
-$GCC_PATH face_server.cpp \
-  -O3 -march=armv8-a+crc \
-  -I$GLIBC_PATH -L$GLIBC_PATH \
-  -lrknnrt -lpthread -lm \
+$GCC_PATH face_server_v3.cpp \
+  -O3 \
+  -I$GLIBC_LIBS_PATH \
+  -I../include \
+  -L$GLIBC_LIBS_PATH \
+  -lrknnrt \
+  -lpthread \
   -o face_server
 ```
 ---
