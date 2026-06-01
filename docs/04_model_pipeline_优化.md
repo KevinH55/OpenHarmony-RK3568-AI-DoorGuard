@@ -75,6 +75,5 @@ float calculate_similarity(float *feat1, float *feat2, int dim) {
 }
 ```
 当计算出的相似度大于判定阈值时，即识别成功。
-```
 
 ---
