@@ -78,6 +78,5 @@ function buildPacket(jpegBuffer: ArrayBuffer): ArrayBuffer {
 * **Bug 现象**：通过相册选择大图发送至 Socket 时，APP 提示 `don't have internal slot`。
 * **原因分析**：PhotoViewPicker 返回的图片属于系统跨进程公共资源，返回的 `ArrayBuffer` 异步调用期间由于闭包生命周期不完整，导致对应底层 C++ 原生对象被自动标记释放。
 * **解决方案**：引入全局 Socket 对象锁定状态机制（`isActive`）。凡是选取的图片均优先执行 APP 私有沙箱的拷贝与固化，确保图片内存数据对本地连接不释放，从而平息了高吞吐发送时的 Slot 崩溃问题。
-```
 
 ---
