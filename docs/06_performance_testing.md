@@ -1,7 +1,6 @@
  `docs/06_performance_testing.md`
 > **作用**：展示量化分析。利用 compiler `-O3` 选项、ARM NEON 向量化、INT8 量化的性能对比表格。客观承认 CPU 负责的 stb 图像缩放由于缺乏 RGA 加速造成的瓶颈。
 
-```markdown
 # 第六部分：系统优化与性能评测
 
 为了系统地评估在 RK3568 (OpenHarmony 5.0) 平台上的运行效能，本章将展示在不同优化维度下、在标准人脸验证数据集 LFW（Labeled Faces in the Wild）上的端到端吞吐表现与识别精度。
@@ -51,4 +50,3 @@
 
 * **RGA 硬件加速整合**：在目前的推理阶段，调用 `stb_image_resize` 进行 Letterbox 以及裁剪扩展时，CPU 单核长期处于 100% 的饱和计算状态。后续升级方向为集成 Rockchip 特有的 **RGA (Raster Graphic Acceleration)** 硬件二维图形处理器，替代 CPU 完成零开销的硬件通道拷贝与尺度放缩。
 * **对齐姿态纠正**：因目前的嵌入式引擎不包含 5-point 的仿射变换（Affine Transformation）进行人脸侧脸纠正，所以系统对大幅度偏头、大侧脸的识别相似度有所下降。未来的算法优化将考虑引入轻量化的人脸对齐矩阵。
-```
