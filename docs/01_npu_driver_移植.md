@@ -120,4 +120,3 @@ ls -la /sys/class/drm/ | grep npu
 # 检查 RKNPU 驱动版本
 cat /sys/kernel/debug/rknpu/version
 # 应输出：RKNPU driver: v0.9.8
-```
