@@ -121,5 +121,4 @@ static int HdfInputInterfacesDriverBind(struct HdfDeviceObject *deviceObject)
 ]
 ```
 > **原理**：系统启动 10 秒（等待驱动挂载完毕）后，将 SELinux 变更为宽松模式（Permissive），重设设备读写权限，并重启输入进程栈（重新连接触摸屏数据通路）。
-```
 ---

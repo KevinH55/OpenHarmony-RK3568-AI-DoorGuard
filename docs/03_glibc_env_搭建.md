@@ -1,7 +1,6 @@
 `docs/03_glibc_env_搭建.md`
 > **作用**：详细记录如何在 musl 标准系统下利用 side-loading 技术旁路加载动态链接器，从而直接运行 Glibc 的 NPU 推理服务。
 
-```markdown
 # 第三部分：Musl 环境下的 Glibc 旁路加载 (Side-loading) 微环境搭建
 
 OpenHarmony 5.0 的用户空间全面采用轻量化的 **Musl Libc** 作为其 C 运行库。然而，瑞芯微（Rockchip）官方提供的 NPU 高性能运行时库 `librknnrt.so` 为闭源动态库，编译时强依赖 **Glibc**。
@@ -67,6 +66,3 @@ aarch64-linux-gnu-g++ src/rknn_create_mem_demo.cpp \
 /data/rknn_env/run_glibc.sh ./rknn_create_mem_demo mobilenet_v1.rknn dog_224x224.jpg
 ```
 若控制台成功输出 `Top-5 预测置信度`，则表明 Glibc 旁路加载机制部署正常，NPU 硬件加速通路已对应用层公开。
-```
-
----
