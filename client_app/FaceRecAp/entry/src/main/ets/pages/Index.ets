@@ -1,9 +1,10 @@
-import { socket } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { buffer } from '@kit.ArkTS';
 import { camera } from '@kit.CameraKit';
 import { image } from '@kit.ImageKit';
 import { abilityAccessCtrl, common } from '@kit.AbilityKit';
+
+// 引入我们自己写的 C++ 底层通信桥梁 (Zero-Copy IPC)
+import ipcBridge from 'libipcbridge.so';
 
 // 1. 定义识别结果接口
 interface FaceResponse {
@@ -23,7 +24,6 @@ interface TestItem {
 @Component
 struct Index {
   // --- 核心状态变量 ---
-  @State serverIp: string = "127.0.0.1"; // 默认后台IP
   @State isRunning: boolean = false;
   @State isCameraMode: boolean = true;
   @State currentImgRes: Resource | undefined = undefined;
@@ -88,7 +88,7 @@ struct Index {
       // 智能选择 640x480 分辨率
       let targetProfile = capability.previewProfiles[0];
       for (let i = 0; i < capability.previewProfiles.length; i++) {
-        if (capability.previewProfiles[i].size.width === 640 && capability.previewProfiles[i].size.height === 480) {
+        if (capability.previewProfiles[i].size.width === 1920 && capability.previewProfiles[i].size.height === 1080) {
           targetProfile = capability.previewProfiles[i];
           break;
         }
@@ -96,11 +96,13 @@ struct Index {
 
       let photoProfile = capability.photoProfiles[0];
       for (let i = 0; i < capability.photoProfiles.length; i++) {
-        if (capability.photoProfiles[i].size.width === 640 && capability.photoProfiles[i].size.height === 480) {
+        if (capability.photoProfiles[i].size.width === 1920 && capability.photoProfiles[i].size.height === 1080) {
           photoProfile = capability.photoProfiles[i];
           break;
         }
       }
+
+      console.info(`[Camera] 实际使用的分辨率: ${photoProfile.size.width}x${photoProfile.size.height}`);
 
       this.previewOutput = cameraManager.createPreviewOutput(targetProfile, surfaceId);
       this.photoOutput = cameraManager.createPhotoOutput(photoProfile);
@@ -109,7 +111,7 @@ struct Index {
         if (err) { this.isRunning = false; return; }
         photo.main.getComponent(image.ComponentType.JPEG, (errCode: BusinessError, component: image.Component) => {
           if (!errCode && component && component.byteBuffer) {
-            this.sendImageBuffer(component.byteBuffer);
+            this.sendImageBuffer(component.byteBuffer); // 调用发送逻辑
           } else {
             this.showToast(false, "未知", "提取图像失败");
           }
@@ -136,7 +138,7 @@ struct Index {
     this.isRunning = true;
     try {
       let settings: camera.PhotoCaptureSetting = {
-        quality: camera.QualityLevel.QUALITY_LEVEL_MEDIUM, // 改为中等质量，加快速度
+        quality: camera.QualityLevel.QUALITY_LEVEL_MEDIUM,
         rotation: camera.ImageRotation.ROTATION_0
       };
       await this.photoOutput.capture(settings);
@@ -146,42 +148,29 @@ struct Index {
     }
   }
 
-  // --- TCP 传输核心逻辑 ---
+  // --- 【核心修改区】：零拷贝 IPC 传输逻辑 ---
   async sendImageBuffer(bufferData: ArrayBuffer) {
     try {
-      let tcp = socket.constructTCPSocketInstance();
-      await tcp.connect({
-        address: { address: this.serverIp, port: 8888, family: 1 },
-        timeout: 5000
-      });
+      // 关键：让出 50ms 线程时间，让系统的 UI 引擎有时间把黄色框和“正在核验”渲染出来
+      await new Promise<void>(resolve => setTimeout(resolve, 50));
 
-      let dataLen = bufferData.byteLength;
-      let packet = new Uint8Array(4 + dataLen);
-      packet[0] = (dataLen >> 24) & 0xFF;
-      packet[1] = (dataLen >> 16) & 0xFF;
-      packet[2] = (dataLen >> 8) & 0xFF;
-      packet[3] = dataLen & 0xFF;
-      packet.set(new Uint8Array(bufferData), 4);
+      // 1. 直接调用 NAPI，将图片内存传递给底层的 face_server
+      let resStr: string = ipcBridge.sendFrameSync(bufferData) as string;
 
-      tcp.on('message', (msg: socket.SocketMessageInfo) => {
-        const resStr = buffer.from(msg.message).toString('utf-8');
-        try {
-          const resObj = JSON.parse(resStr) as FaceResponse;
-          if (resObj.status === 'success') {
-            this.showToast(true, resObj.name || "未知", `相似度: ${resObj.sim?.toFixed(3)}`);
-          } else {
-            this.showToast(false, "未授权人员", "拒绝访问");
-          }
-        } catch (parseError) {
-          this.showToast(false, "错误", "解析失败");
-        }
-        tcp.close();
-      });
+      // 2. 解析返回的 JSON 结果
+      const resObj = JSON.parse(resStr) as FaceResponse;
 
-      await tcp.send({ data: packet.buffer });
+      if (resObj.status === 'success') {
+        this.showToast(true, resObj.name || "未知", `相似度: ${resObj.sim?.toFixed(3)}`);
+      } else if (resObj.status === 'no_face') {
+        this.showToast(false, "未检测到人脸", "请正对摄像头");
+      } else {
+        this.showToast(false, "未授权人员", "拒绝访问");
+      }
 
     } catch (err) {
-      this.showToast(false, "通信错误", "请检查服务端");
+      console.error("IPC NAPI Error: " + err);
+      this.showToast(false, "通信错误", err.message);
     }
   }
 
@@ -209,7 +198,7 @@ struct Index {
     this.showResultDialog = true;
     this.isRunning = false;
 
-    // 3秒后自动关闭弹窗
+    // 3.5秒后自动关闭弹窗
     setTimeout(() => {
       this.showResultDialog = false;
     }, 3500);
@@ -295,7 +284,6 @@ struct Index {
       // ==========================================
       if (this.showResultDialog) {
         Column() {
-          // 用简单的文本符号代替图片，防止找不到资源报错
           Text(this.isSuccess ? '✔️' : '❌')
             .fontSize(50)
             .fontColor(this.isSuccess ? Color.Green : Color.Red)

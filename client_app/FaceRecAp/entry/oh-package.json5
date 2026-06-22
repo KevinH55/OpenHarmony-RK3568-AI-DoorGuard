@@ -5,6 +5,8 @@
   "main": "",
   "author": "",
   "license": "",
-  "dependencies": {}
+  "dependencies": {
+    "libipcbridge.so": "file:./src/main/cpp/types/libipcbridge"
+  },
 }
 

@@ -29,8 +29,8 @@ static double get_current_time() {
 
 #define PORT 8888
 #define FACE_DB_DIR "/data/rknn_env/faces/"
-#define DETECT_MODEL_PATH "retinaface_320.rknn"
-#define RECOG_MODEL_PATH "mobilefacenet.rknn"
+#define DETECT_MODEL_PATH "retinaface_320_int8.rknn"
+#define RECOG_MODEL_PATH "mobilefacenet_int8.rknn"
 
 #define OBJ_THRESH 0.7f     
 #define NMS_THRESH 0.4f     

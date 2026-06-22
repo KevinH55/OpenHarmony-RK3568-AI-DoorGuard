@@ -1,0 +1,1 @@
+export const sendFrameSync: (buffer: ArrayBuffer) => string;

@@ -7,11 +7,11 @@
         "material": {
           "certpath": "C:\\Users\\86139\\.ohos\\config\\default_FaceRecAp_GtRGRFFfNIkZCJqKwlB6f8-hkq98Dnd50YIFFKpEaAY=.cer",
           "keyAlias": "debugKey",
-          "keyPassword": "0000001B9933F331D5C613B37F2AE38966B26A3569D0E7E0B1511FE9A9F58366DA6E6C8379BE7BF59627B9",
+          "keyPassword": "0000001B944BC8CB3CC4EA1DDC8FE1075B860A25DDF0719B82BF8B2EC3D9EF21821EA91B4B3B3F1C053103",
           "profile": "C:\\Users\\86139\\.ohos\\config\\default_FaceRecAp_GtRGRFFfNIkZCJqKwlB6f8-hkq98Dnd50YIFFKpEaAY=.p7b",
           "signAlg": "SHA256withECDSA",
           "storeFile": "C:\\Users\\86139\\.ohos\\config\\default_FaceRecAp_GtRGRFFfNIkZCJqKwlB6f8-hkq98Dnd50YIFFKpEaAY=.p12",
-          "storePassword": "0000001BC9CACFB9BB52F132F711A64AFEBB759C97ED400220F5E8564BC63D100F59FCB3ABED1F6D1E0066"
+          "storePassword": "0000001B74936C6F583F3EDCDB357EC995E3A56881BC45C9457B28CE8382CC04DB4B9379585F78FE4290F5"
         }
       }
     ],
@@ -19,15 +19,19 @@
       {
         "name": "default",
         "signingConfig": "default",
-        "targetSdkVersion": "6.0.2(22)",
-        "compatibleSdkVersion": "5.0.0(12)",
-        "runtimeOS": "HarmonyOS",
+        // 1. 强制重新启用并设为 20 (数字)
+        "compileSdkVersion": 20,
+        // 2. 目标运行版本，设为 20
+        "targetSdkVersion": 12,
+        "compatibleSdkVersion": 12,
+        // 4. 运行系统保持 OpenHarmony
+        "runtimeOS": "OpenHarmony",
         "buildOption": {
           "strictMode": {
             "caseSensitiveCheck": true,
             "useNormalizedOHMUrl": true
           }
-        }
+        },
       }
     ],
     "buildModeSet": [

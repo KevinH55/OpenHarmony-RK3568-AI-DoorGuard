@@ -1,0 +1,16 @@
+{
+  "devices": {
+    "general": [
+      "default"
+    ]
+  },
+  "production": {
+    "removedSysCaps": [
+      "SystemCapability.Multimedia.Media.AVTranscoder",
+      "SystemCapability.Resourceschedule.BackgroundProcessManager",
+      "SystemCapability.Test.PerfTest",
+      "SystemCapability.Security.CertificateManagerDialog",
+      "SystemCapability.Notification.NotificationSettings"
+    ]
+  }
+}
