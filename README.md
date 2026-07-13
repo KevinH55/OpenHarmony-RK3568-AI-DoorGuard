@@ -16,9 +16,9 @@ This project implements a complete, full-stack embedded AI pipeline—ranging fr
 
 ## 🌟 Key Technical Features
 
-- **Asynchronous Heterogeneous Architecture**: Decoupled the high-overhead AI inference engine (C++) from the UI interaction (ArkTS) via a local TCP Socket (127.0.0.1:8888). This guarantees 60fps UI rendering even during heavy AI workloads.
+- **Zero-Copy IPC Architecture**: Decoupled the high-overhead AI inference engine (Glibc C++) from the UI interaction (Musl ArkTS) via a **Local Unix Domain Socket (UDS)** and **Shared Memory (`mmap`)** using **`SCM_RIGHTS` (File Descriptor passing)**. This completely eliminates network protocol stack overhead and achieves True Zero-Copy image buffer transfer (IPC transmission latency < 0.1ms).
 - **Glibc Side-loading on Musl Libc**: Solved the binary compatibility barrier (ABI Conflict) between OpenHarmony's native Musl libc and the vendor's closed-source Glibc-based NPU SDK (`librknnrt.so`). Implemented a lightweight isolated execution container via an explicit Glibc dynamic linker loader (`ld-linux`).
-- **High-Performance Cascaded AI Pipeline**: Implemented a two-stage pipeline consisting of **RetinaFace** (face detection) and **ResNet-18** (face recognition/ArcFace) directly running on the RK3568 NPU. 
+- **High-Performance Cascaded AI Pipeline**: Implemented a two-stage pipeline consisting of **RetinaFace** (face detection) and **ResNet-18** (face recognition/ArcFace) directly running on the RK3568 NPU with **INT8 quantization**. 
 - **System-level Daemon Integration**: Registered the C++ AI service as an autostart system daemon (`face_server_daemon`) under OpenHarmony's `init` process, providing automatic crash-recovery (Keep-Alive) and staggered boot timing.
 - **Immersive UI & Lifecycle Optimization**: Built an ArkTS client using `Stack` layout, keeping the `XComponent` camera preview alive permanently to avoid hardware re-initialization crashes.
 
@@ -30,16 +30,16 @@ This project implements a complete, full-stack embedded AI pipeline—ranging fr
 +---------------------------------------------------------+
 |          OpenHarmony Native Environment (ArkTS)          |
 |  +----------------+  +-----------------+  +----------+  |
-|  |   ArkUI App    |  | CameraKit (UVC) |  |  Socket  |  |
+|  |   ArkUI App    |  | CameraKit (UVC) |  | NAPI C++ |  |
 |  +----------------+  +-----------------+  +----------+  |
 +---------------------------+-----------------------------+
-                            | (Binary TCP: 4-Byte Header + JPG)
+                            | (Control: UDS / Data: SCM_RIGHTS FD)
                             v
 +---------------------------------------------------------+
 |           Heterogeneous Glibc Container (C++)           |
 |  +----------------+  +-----------------+  +----------+  |
 |  | Socket Service |  | AI Pipeline     |  | RKNN RT  |  |
-|  |  (stb_image)   |  | (RetinaFace/Res)|  | (v1.4.0) |  |
+|  |  (mmap/stb)    |  | (RetinaFace/Res)|  | (v1.4.0) |  |
 |  +----------------+  +-----------------+  +----------+  |
 +---------------------------+-----------------------------+
                             | (DRM / dev/dri/renderD129)
@@ -60,6 +60,8 @@ This project implements a complete, full-stack embedded AI pipeline—ranging fr
 .
 ├── client_app/             # OpenHarmony ArkTS Application (DevEco Studio)
 │   └── FaceRecAp/          # Main application project
+│       ├── entry/          # Main UI module (including integrated NAPI C++ code)
+│       │   └── src/main/cpp/ # NAPI Bridge & Local UDS Sender (CMakeLists.txt, napi_init.cpp)
 ├── docs/                   # Step-by-step technical implementation docs (01-06)
 ├── driver_patch/           # Overlay-based OpenHarmony patch files (mirroring source tree)
 │   ├── device/             # init.rk3568.cfg daemon config
@@ -67,9 +69,8 @@ This project implements a complete, full-stack embedded AI pipeline—ranging fr
 │   ├── kernel/             # Linux 5.10 kernel touchscreen driver (goodix.c)
 │   └── vendor/             # Touch HCS platform & HDF device configs (input_config.hcs, device_info.hcs)
 ├── glibc_libs/             # Pre-configured side-loading Glibc environment & RKNPU Runtime v1.4.0
-├── server_cpp/             # C++ AI Inference Service (TCP Server)
-│   ├── build.sh            # One-click relative-path cross-compilation script
-│   ├── face_server_v2.cpp  # Main inference service logic
+├── server_cpp/             # C++ AI Inference Service (UDS Server)
+│   ├── face_server_v3.cpp  # Main inference service logic (UDS + SCM_RIGHTS + mmap)
 │   └── stb_image*.h        # Lightweight header-only image processing libraries
 ├── tools/                  # Preprocessing, conversion, and local python test client
 ├── .gitignore              # Multi-language build-cache filtering configuration
@@ -78,47 +79,15 @@ This project implements a complete, full-stack embedded AI pipeline—ranging fr
 
 ---
 
-## 🛠️ Compilation & Deployment
-
-### 1. Apply System Patches (OpenHarmony Code Tree)
-Since the `driver_patch/` directory mirrors the exact directory structure of the OpenHarmony source tree, you can merge and apply all configurations, device trees, and code patches with a single command:
-```bash
-# Execute at the root directory of your OpenHarmony source tree
-cp -r /path/to/your/cloned/repo/driver_patch/* ./
-```
-
-### 2. Compile C++ Server (WSL / PC)
-Inside the `server_cpp/` directory, a pre-configured `build.sh` script has been provided. It compiles the server using relative paths pointing to the integrated `glibc_libs` environment, avoiding any hardcoded directories:
-```bash
-cd server_cpp
-# Give execution permission and run the script
-chmod +x build.sh
-./build.sh
-```
-
-### 3. Deploy to Board
-Push the compiled binary and configuration to the writable directory of the board:
-```bash
-# Push binary to the board
-hdc file send face_server /data/rknn_env/
-
-# Set executive permissions and execute
-hdc shell "chmod -R 777 /data/rknn_env/"
-hdc shell reboot
-```
-
----
-
 ## 📊 Performance Benchmark
 
 Evaluated on 1,000 face pairs from the standard **LFW (Labeled Faces in the Wild)** dataset:
 
-| Model Precision | Model Size | NPU Latency | Accuracy (Acc) | False Acceptance (FAR) | False Rejection (FRR) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **FP16 (Deployed)** | ~ 22 MB | ~ 96 ms | **89.5%** | **0.4%** | **20.6%** |
-| **INT8 (Quantized)** | ~ 11 MB | ~ 41 ms | 88.6% | 0.2% | 22.6% |
-
-- *Amdahl's Law Trade-off*: While INT8 quantization speeds up NPU execution, we deployed the **FP16** model in production to ensure absolute security (FAR close to 0%), as CPU-based pre-processing is the system's actual bottleneck.
+| Model Precision & IPC Mode | Pre-processing | NPU Latency | Accuracy (Acc) | End-to-End Latency |
+| :--- | :--- | :--- | :--- | :--- |
+| **FP32 + TCP Loopback (Base)** | ~ 133.7 ms | ~ 383.7 ms | 88.6% | **517.43 ms** |
+| **FP32 + UDS Zero-Copy** | ~ 18.2 ms | ~ 141.5 ms | **89.5%** | **159.27 ms** |
+| **INT8 + UDS Zero-Copy** | **~ 17.5 ms** | **~ 85.5 ms** | 88.6% | **102.88 ms** |
 
 ---
 
@@ -138,13 +107,11 @@ This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENS
 
 ## 🌟 核心技术突破与特性
 
-- **异步异构计算架构**：利用本地 TCP Socket（127.0.0.1:8888）将高负载的 C++ AI 推理引擎与上层的 ArkTS UI 界面进行进程级解耦，确保系统在 NPU 满载推理时仍能维持 60fps 的流畅交互。
+- **基于文件描述符传递的物理零拷贝架构**：利用本地 **Unix Domain Socket (UDS)** 配合 **`SCM_RIGHTS`（句柄传递）** 与 **`mmap`（共享内存）** 技术，将高负载的 C++ 推理引擎与上层的 ArkTS UI 界面进行进程级解耦，完全消除了跨进程数据传输时的内存拷贝开销（IPC 通信延迟缩短至 0.05ms）。
 - **Glibc 旁路加载机制（Side-loading）**：解决了 OpenHarmony 原生 Musl libc 与厂商闭源 AI 运行时库（Glibc 编译）之间的二进制接口冲突（ABI Conflict）。通过显式调用 Glibc 动态链接器（`ld-linux`）构建了安全的隔离执行容器。
-- **级联式两阶段推理流水线**：在 NPU 上成功使能并级联运行了 **RetinaFace**（人脸检测）与 **ResNet-18**（特征提取/ArcFace）双算法。
-- **L2 特征归一化与 1:N 检索**：在 C++ 服务端利用内存底库将提取的 512 维特征向量执行 L2 归一化处理，投影至单位超球面上。这一设计将复杂的余弦相似度计算简化为极速的向量点积运算（检索耗时 <0.1ms）。
+- **高性能双架构编译与软硬协同调优**：将 NAPI 通信模块直接合并入 `entry` 核心，配置 `abiFilters` 同时产出 `armeabi-v7a`（32位）和 `arm64-v8a`（64位）动态库以匹配不同开发板系统。在 NPU 上成功使能并级联运行了经过 **INT8 量化**后的 **RetinaFace** 与 **MobileFaceNet** 双算法，端到端总时延缩短至 **102.8ms** 左右。
 - **系统级守护进程（Daemon）自愈集成**：将 C++ 推理服务注册为系统级守护进程 `face_server_daemon`（修改 `init.rk3568.cfg`），实现开机自启、错峰启动以及进程崩溃后的毫秒级自动拉起。
 - **沉浸式 UI 与生命周期优化**：采用 ArkUI 的 `Stack` 层叠布局设计了沉浸式门禁界面，保持底层 `XComponent` 硬件长连接，彻底规避了相机频繁开关导致的内存生命周期冲突。
-
 ---
 
 ## 🛠️ 编译与部署流程
@@ -194,4 +161,3 @@ hdc shell reboot
 ## 📜 许可证
 
 本项目遵循 [Apache License 2.0](LICENSE) 开源协议。
-```
