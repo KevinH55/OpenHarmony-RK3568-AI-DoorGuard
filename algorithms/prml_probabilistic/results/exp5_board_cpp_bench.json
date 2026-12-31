@@ -1,0 +1,67 @@
+{
+  "device": "RK3568 (Cortex-A55, OpenHarmony 5.0, Linux 5.10.208 aarch64)",
+  "sdk": "rknn_api 1.4.0 / drv 0.9.8",
+  "compiler": "aarch64-linux-gnu-g++ -O3 -std=c++14",
+  "d_orig": 512,
+  "n_gallery_bench": 1000,
+  "npu_frame_ms_int8": {
+    "dec_ms": 2.794,
+    "det_ms": 22.379,
+    "rec_int8_ms": 15.853,
+    "rec_fp16_ms": 53.273,
+    "total_int8_ms": 41.026,
+    "total_fp16_ms": 78.446
+  },
+  "results_by_M": {
+    "64": {
+      "gallery_bytes_512": 2048,
+      "gallery_bytes_M": 260,
+      "compression_ratio": 7.88,
+      "cos_512_1to1_us": 1.337,
+      "cos_512_1to1000_us": 1331.049,
+      "plda_proj_vb6_us": 90.336,
+      "plda_llr_1to1_us": 4.487,
+      "plda_llr_1to1000_us": 4457.428,
+      "up_blr_decide_us": 0.070,
+      "kf_6d_us": 0.533,
+      "vb_tlds_5iter_us": 3.066,
+      "vb_tlds_10iter_us": 6.063
+    },
+    "96": {
+      "gallery_bytes_512": 2048,
+      "gallery_bytes_M": 388,
+      "compression_ratio": 5.28,
+      "cos_512_1to1_us": 1.343,
+      "cos_512_1to1000_us": 1331.035,
+      "plda_proj_vb6_us": 134.708,
+      "plda_llr_1to1_us": 6.678,
+      "plda_llr_1to1000_us": 6625.836,
+      "up_blr_decide_us": 0.070,
+      "kf_6d_us": 0.533,
+      "vb_tlds_5iter_us": 3.074,
+      "vb_tlds_10iter_us": 6.052
+    },
+    "128": {
+      "gallery_bytes_512": 2048,
+      "gallery_bytes_M": 516,
+      "compression_ratio": 3.97,
+      "cos_512_1to1_us": 1.337,
+      "cos_512_1to1000_us": 1331.678,
+      "plda_proj_vb6_us": 179.327,
+      "plda_llr_1to1_us": 8.885,
+      "plda_llr_1to1000_us": 8816.154,
+      "up_blr_decide_us": 0.070,
+      "kf_6d_us": 0.535,
+      "vb_tlds_5iter_us": 3.076,
+      "vb_tlds_10iter_us": 6.067
+    }
+  },
+  "board_track_cpp_parity": {
+    "board_kf_rmse_px": 3.7024,
+    "board_kf_f23_px": 7.856,
+    "board_vb_rmse_px": 3.2214,
+    "board_vb_f23_px": 3.892,
+    "board_vb_w23": 0.3185,
+    "board_vb_w44": 0.3528
+  }
+}
