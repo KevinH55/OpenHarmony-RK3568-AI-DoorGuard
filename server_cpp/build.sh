@@ -1,43 +1,59 @@
 #!/bin/bash
+set -e
 
-# =====================================================================
-# 自动检测本地交叉编译器路径（如果用户已经将其加入环境变量，可直接执行）
-# =====================================================================
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# Auto-detect local aarch64 cross-compiler
 GCC_PATH="aarch64-linux-gnu-g++"
-
-# 如果默认路径找不到，则尝试寻找常见的自定义路径（兼容您本地的路径）
-CUSTOM_GCC_PATH="$HOME/AI_Workspace/toolchain_dir/bin/aarch64-linux-gnu-g++"
-if [ -f "$CUSTOM_GCC_PATH" ]; then
-    GCC_PATH="$CUSTOM_GCC_PATH"
+if [ -x "$REPO_ROOT/toolchain_dir/bin/aarch64-linux-gnu-g++" ]; then
+    GCC_PATH="$REPO_ROOT/toolchain_dir/bin/aarch64-linux-gnu-g++"
+elif [ -x "$HOME/AI_Workspace/toolchain_dir/bin/aarch64-linux-gnu-g++" ]; then
+    GCC_PATH="$HOME/AI_Workspace/toolchain_dir/bin/aarch64-linux-gnu-g++"
 fi
 
-# =====================================================================
-# 【核心：相对路径设计】指向项目根目录下的 glibc_libcs 文件夹
-# =====================================================================
-GLIBC_LIBS_PATH="../glibc_libcs"
+GLIBC_LIBS_PATH="$REPO_ROOT/glibc_libs"
+TARGET="${1:-v4}"
 
-echo "=================================================="
-echo "[Build] 开始编译人脸识别服务端程序..."
-echo "[Build] 编译器路径: $GCC_PATH"
-echo "[Build] 依赖库路径: $GLIBC_LIBS_PATH"
-echo "=================================================="
+build_one() {
+    local src="$1"
+    local out="$2"
+    echo "=================================================="
+    echo "[Build] Source   : $src"
+    echo "[Build] Output   : $out"
+    echo "[Build] Compiler : $GCC_PATH"
+    echo "[Build] Libs     : $GLIBC_LIBS_PATH"
+    echo "=================================================="
+    "$GCC_PATH" "$SCRIPT_DIR/$src" \
+        -O3 -std=c++14 \
+        -I "$GLIBC_LIBS_PATH" \
+        -I "$SCRIPT_DIR" \
+        -L "$GLIBC_LIBS_PATH" \
+        -lrknnrt -lstdc++ -lm -lpthread -ldl \
+        -Wl,-rpath=/data/rknn_env/glibc_libs \
+        -o "$SCRIPT_DIR/$out"
+    ls -lh "$SCRIPT_DIR/$out"
+}
 
-# 执行编译
-$GCC_PATH face_server_v2.cpp \
-  -O3 \
-  -I "$GLIBC_LIBS_PATH" \
-  -L "$GLIBC_LIBS_PATH" \
-  -lrknnrt -lstdc++ -lm \
-  -o face_server
+case "$TARGET" in
+    v2)
+        build_one "face_server_v2.cpp" "face_server_v2"
+        ;;
+    v3)
+        build_one "face_server_v3.cpp" "face_server"
+        ;;
+    v4)
+        build_one "face_server_v4.cpp" "face_server"
+        ;;
+    all)
+        build_one "face_server_v2.cpp" "face_server_v2"
+        build_one "face_server_v3.cpp" "face_server_v3"
+        build_one "face_server_v4.cpp" "face_server_v4"
+        ;;
+    *)
+        echo "Usage: $0 [v2|v3|v4|all] (default: v4 -> face_server)"
+        exit 1
+        ;;
+esac
 
-# 检查编译结果
-if [ $? -eq 0 ]; then
-    echo "=================================================="
-    echo "🎉 [Success] 编译成功！生成可执行文件: face_server"
-    echo "=================================================="
-else
-    echo "=================================================="
-    echo "❌ [Error] 编译失败！请检查交叉编译器路径或依赖库是否完整。"
-    echo "=================================================="
-    exit 1
-fi
+echo "[Success] Cross-compilation finished."

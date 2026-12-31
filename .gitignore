@@ -1,5 +1,5 @@
 # ==========================================
-# 1. 绝对不要上传的超大二进制/工具链目录（必须过滤）
+# 1. Large toolchains, models, and raw datasets (never commit)
 # ==========================================
 aarch64-linux-musl-cross/
 toolchain_dir/
@@ -7,24 +7,40 @@ glibc_libs/
 Model/
 rknn-toolkit2/
 Face_Server/
+algorithms/prml_probabilistic/data/lfw_*/
+algorithms/prml_probabilistic/data/raw/
+algorithms/prml_probabilistic/data/board1000/
 
 # ==========================================
-# 2. 编译垃圾与系统临时文件（过滤）
+# 2. Compiled binaries, archives, and intermediate caches
 # ==========================================
 *.o
 *.ko
 *.bin
 *.rknn
 *.onnx
+*.npz
+*.tar
+*.tgz
+*.tar.gz
 face_server
+face_server_v2
+face_server_v3
+face_server_v4
 benchmark_test
+dsp_board_eval
+prml_feat_dump
+prml_infer_bench
 log.txt
 server_log.txt
 Thumbs.db
 .DS_Store
+__pycache__/
+*.pyc
+*.pyo
 
 # ==========================================
-# 3. 鸿蒙开发端生成的本地缓存与中间件
+# 3. OpenHarmony / DevEco Studio build caches
 # ==========================================
 node_modules/
 .idea/
